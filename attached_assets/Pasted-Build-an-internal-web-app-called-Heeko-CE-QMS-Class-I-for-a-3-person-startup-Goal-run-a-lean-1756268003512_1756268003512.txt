@@ -1,0 +1,273 @@
+Build an internal web app called **Heeko CE QMS (Class I)** for a 3-person startup.
+Goal: run a lean ISO-13485-light quality system + MDR Class I technical file with minimal friction.
+
+## Core constraints
+- Keep it simple but professional: Class I only (self-cert), no Notified Body features.
+- UX = fast data entry, crystal-clear dashboards, one-click PDF exports.
+- Privacy by design: local storage in product, but this back-office may store meta-records (no patient identifiers).
+- Multitenant not needed. Single workspace.
+
+## User roles
+- **Admin (Ben)**: full access, can approve releases & documents.
+- **CXO (Eric)**: full access, can approve releases & documents.
+- **Tech (Julien)**: CRUD on risks, tests, releases, incidents/CAPA; read-only on GDPR/DPIA.
+- **Clinician (Advisory)**: create & comment on risks, review disclaimers & exports, read-only on releases; cannot delete anything.
+- **Viewer**: read-only on everything.
+
+Implement role-based permissions on all tables & actions.
+
+## Data model (tables + fields + relations)
+
+1) **IntendedUse** (singleton CMS)
+   - id (uuid)
+   - title (text, default "Heeko – Intended Use")
+   - body (richtext; prefill with the Class I intended use text below)
+   - version (text, default "v1.0")
+   - approvedBy (user, Admin only)
+   - approvedAt (datetime)
+
+   Prefill body with:
+   "Heeko is a wellness & health tracking software (“AI Health Journal”). It lets users collect and review information related to sleep, stress, digestion, activity and lifestyle, and generates summaries to facilitate discussion with a healthcare professional. Heeko does not provide diagnosis or prescriptions. In case of severe or persistent symptoms, users must consult a professional or call emergency services (15/112)."
+
+2) **RiskRegister**
+   - id (uuid)
+   - title (text)
+   - hazard (longtext)
+   - situation (longtext)
+   - harm (longtext)
+   - severity (enum: S1,S2,S3,S4,S5)
+   - probability (enum: P1,P2,P3,P4,P5)
+   - initialScore (formula: map S,P to 1..5 each then score = S*P; also show traffic-light color)
+   - mitigations (longtext)
+   - verificationEvidence (file/link)
+   - residualSeverity (enum: S1..S5)
+   - residualProbability (enum: P1..P5)
+   - residualScore (formula = residual S*P; traffic-light)
+   - acceptable (boolean)
+   - status (enum: Open, Mitigated, Verified, Closed)
+   - linkedRelease (relation -> Releases)
+   - owner (user)
+   - createdAt / updatedAt (datetime)
+
+3) **DisclaimersIFU**
+   - id (uuid)
+   - type (enum: Onboarding, InAppBanner, ExportPDF, Website)
+   - text (longtext)
+   - version (text)
+   - approvedBy (user/Admin)
+   - approvedAt (datetime)
+   - active (boolean)
+
+   Prefill with 3 records:
+   - Onboarding: "Heeko is a wellness & tracking tool. It does not replace medical advice."
+   - InAppBanner: "⚠️ If you feel a severe or unusual symptom (chest pain, fainting…), call emergency (15/112)."
+   - ExportPDF: "This document is auto-generated for information only. It is not a diagnosis and must be interpreted by a healthcare professional."
+
+4) **TestCases**
+   - id (uuid)
+   - title (text)
+   - type (enum: Functional, Usability, Safety, Regression)
+   - steps (longtext)
+   - expected (longtext)
+   - result (enum: Pass, Fail, N/A)
+   - evidence (file/link)
+   - relatedRisk (relation -> RiskRegister, many)
+   - relatedRequirement (text optional)
+   - testedBy (user)
+   - testedAt (datetime)
+   - release (relation -> Releases)
+
+   Prefill 3 examples: Chat answer formatting, Questionnaire submission, Export PDF header/disclaimer present.
+
+5) **Releases**
+   - id (uuid)
+   - version (text; SemVer e.g. v0.5.2)
+   - date (datetime)
+   - type (enum: Major, Minor, Patch)
+   - changelog (longtext)
+   - impactedRisks (relation -> RiskRegister, many)
+   - executedTests (relation -> TestCases, many)
+   - qualityGate (computed boolean: true if all executedTests = Pass AND all impactedRisks.status in (Mitigated,Verified))
+   - status (enum: Build, QA, Approved, Live)
+   - approvedBy (user/Admin)
+   - approvedAt (datetime)
+   - artifacts (url list: repo tag, build link, store link)
+   - notes (longtext)
+
+6) **IncidentsCAPA**
+   - id (uuid)
+   - title (text)
+   - type (enum: Critical bug, User complaint, Safety/Content, Security)
+   - severity (enum: Minor, Major, Critical)
+   - description (longtext)
+   - detectedAt (datetime)
+   - rootCause (longtext)
+   - correctiveAction (longtext)
+   - preventiveAction (longtext)
+   - dueDate (date)
+   - owner (user)
+   - status (enum: Open, In progress, Verified, Closed)
+   - relatedRisk (relation -> RiskRegister)
+   - evidence (file/link)
+   - linkedRelease (relation -> Releases)
+
+7) **PMSFeedback**
+   - id (uuid)
+   - date (date)
+   - source (enum: Beta user, App review, Support, Advisory Board)
+   - feedback (longtext)
+   - action (longtext)
+   - owner (user)
+   - done (boolean)
+   - relatedCAPA (relation -> IncidentsCAPA)
+
+😎 **GDPRRegister**
+   - id (uuid)
+   - processingName (text)  // e.g., "Chat LLM request"
+   - purpose (longtext)
+   - legalBasis (enum: Explicit consent)
+   - dataCategories (multiselect: Health, Profile, Usage, None)
+   - recipients (text) // e.g., "LLM provider (pseudonymized)"
+   - transferOutsideEU (boolean) // if true, show "SCC in place"
+   - retention (text)
+   - securityMeasures (multiselect: Pseudonymization, Local encryption, Minimization, Access control)
+   - dpiaLink (url/file)
+   - dpoSignOff (user/date)
+
+9) **DPIA** (optional but simple)
+   - id (uuid)
+   - processingName (text)
+   - finality (longtext)
+   - dataProcessed (longtext)
+   - risks (longtext)
+   - safeguards (longtext)
+   - residualRisk (enum: Low, Medium, High)
+   - signOff (user/date)
+   - linkGDPR (relation -> GDPRRegister)
+
+10) **AdvisoryMeetings** (light)
+    - id (uuid)
+    - date (datetime)
+    - participants (text or users)
+    - agenda (longtext)
+    - decisions (longtext)
+    - risksValidated (relation -> RiskRegister)
+    - actionsLinear (url)
+    - minutesFile (file)
+
+## UI pages
+
+- **Home / CE Dashboard**
+  - KPI cards:
+    - "Open High Risks" (RiskRegister filter: severity>=S4 OR probability>=P4, status != Closed)
+    - "CAPA overdue" (IncidentsCAPA where dueDate < today and status != Closed)
+    - "Release awaiting approval" (Releases where status=QA and qualityGate=true)
+    - "Docs to review this month" (DisclaimersIFU with active=true and approvedAt older than 12 months)
+  - CE Readiness checklist (6 items, toggle state stored in app settings):
+    1) Intended Use approved
+    2) Initial risk analysis completed
+    3) IFU/Disclaimers live in app
+    4) V&V evidence attached to latest release
+    5) PMS cadence running
+    6) GDPR consent + SCC documented
+  - Quick actions: [Add Risk], [Log Test], [Create CAPA], [New PMS feedback], [New Disclaimer]
+  - Link cards to “One-click Export: Technical File (PDF)” and “Data dump (CSV/ZIP)”
+
+- **Risks**
+  - Table view with color badges for initialScore/residualScore.
+  - Filters: Owner, Status, High-risk only.
+  - Form to create/edit risk with live computed scores.
+  - Side panel: attach mitigation evidence; link to Release & Tests.
+
+- **Disclaimers & IFU**
+  - Table; toggle "active".
+  - Button "Export active disclaimers JSON" (for mobile app sync).
+  - Diff view between versions (show changes).
+
+- **Tests & Validation**
+  - Kanban by result (Pass/Fail/N/A).
+  - Form wizard to add a test (steps + expected + evidence).
+  - Bulk add “Regression suite” from template.
+
+- **Releases**
+  - List grouped by status (Build/QA/Approved/Live).
+  - Release detail: show impactedRisks, executedTests, qualityGate status big badge.
+  - Admin-only button: “Approve & Sign” → sets status=Approved, records approvedBy/At.
+
+- **Incidents & CAPA**
+  - Table + calendar by dueDate.
+  - CAPA form with root cause & corrective/preventive actions.
+  - Button: “Convert to Risk” (creates a RiskRegister row) and auto-link both.
+
+- **PMS**
+  - Timeline view by date.
+  - Quick form: date, feedback, action, done.
+  - Button: “Create CAPA from this feedback”.
+
+- **GDPR / DPIA**
+  - GDPR table; toggle transferOutsideEU; if true show “SCC attached?” switch.
+  - DPIA minimal editor with 5 questions; link back to GDPR row.
+
+- **Advisory Board**
+  - Meetings list; template with Agenda/Decisions.
+  - Relation picker to mark which Risks were validated.
+
+## Automations & rules
+
+- When a **RiskRegister** entry has (severity>=S4 OR probability>=P4) AND status=Open → send Slack/Email to Admin+Tech with link.
+- When **IncidentsCAPA** is created with severity=Critical → auto-create a Risk (template) and relate it.
+- Nightly job:
+  - Recompute risk scores; update “Open High Risks” counter.
+  - Generate a **Technical File PDF** snapshot (see Export template) for the latest Approved release.
+- On **Release** status change to QA:
+  - Check qualityGate; if false, block “Approve” button and show missing tests/risks list.
+- Monthly reminder:
+  - If any active DisclaimerIFU approvedAt > 12 months → notify Admin to re-review.
+- GDPR guardrail:
+  - If GDPRRegister.processingName="Chat LLM request" and transferOutsideEU=true, enforce that "SCC attached" = true and "legalBasis=Explicit consent".
+
+## Exports
+
+- **Technical File PDF** (button on Dashboard and on Releases):
+  Sections (auto-filled):
+  1) Intended Use (latest approved)
+  2) Product description & architecture (static MD block placeholder, editable)
+  3) Risk summary table (id, title, initialScore, residualScore, acceptable)
+  4) Active Disclaimers/IFU (type + text + version)
+  5) Validation summary for this Release (tests list with Pass)
+  6) PMS last quarter summary (count + actions)
+  7) GDPR register snapshot (key rows)
+  😎 Declaration of Conformity (placeholder MD, with fields to render)
+- **CSV dumps** for Risks, Tests, CAPA, PMS.
+
+## Seed data (examples)
+
+- Risks:
+  - R1: “User interprets AI answer as diagnosis”; S4,P3; mitigation=disclaimer+language as “suggestion”; residual S2,P2; acceptable=true; status=Verified.
+  - R2: “Emergency symptom not triaged (chest pain)”; S5,P2; mitigation=red banner emergency; residual S3,P1; acceptable=true.
+- Disclaimers: 3 prefilled as above.
+- Tests: Chat answer formatting (Pass), Questionnaire submission (Pass), Export PDF contains disclaimer (Pass).
+- Release: v0.5.0, type=Minor, status=QA, linked to the 3 tests and R1/R2; qualityGate=true.
+- GDPR: “Chat LLM request” with Explicit consent, Pseudonymization + Minimization, transferOutsideEU=true & “SCC attached” flag (file placeholder).
+- DPIA: linked to GDPR row with 5 Q&As filled (example content).
+- PMS: 2 feedback examples with actions marked done.
+
+## Admin panel
+- Settings page: company name/address, CE signer name/title, logo upload for PDF, emergency numbers (15/112), Slack/Email webhooks.
+- Toggle modules (show/hide optional DPIA, Advisory meetings).
+
+## Branding & UX
+- Minimal, clean, medical-grade: white space, subtle cards, status chips, traffic-light risk badges.
+- Global search across Risks, CAPA, Releases.
+- All forms: autosave drafts, client-side validation.
+
+## Security & audit
+- Role-based access on every route.
+- Change log on key tables (Risks, Disclaimers, Releases, CAPA).
+- File uploads virus-scanned.
+- Admin can export full audit log CSV.
+
+Deliverables:
+- Working web app with the schema, pages, automations, and exports above.
+- Seed with the example data.
+- Include a README page in-app explaining the Class I minimal process (6 bullets)."
