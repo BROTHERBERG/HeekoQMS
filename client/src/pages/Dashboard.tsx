@@ -21,6 +21,15 @@ import {
   Shield
 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
+import { RiskRegister as RiskRegisterType, Releases, Settings, User } from "@shared/schema";
+import { isHighPriorityRisk } from "@/lib/riskCalculations";
+
+interface KPIData {
+  openHighRisks: number;
+  overdueCAPAs: number;
+  pendingApprovals: number;
+  docsToReview: number;
+}
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -30,39 +39,48 @@ export default function Dashboard() {
     apiRequest("GET", "/api/init").catch(console.error);
   }, []);
 
-  const { data: kpis, isLoading: kpisLoading } = useQuery({
+  const { data: kpis, isLoading: kpisLoading } = useQuery<KPIData>({
     queryKey: ["/api/kpis"],
     refetchInterval: 30000, // Refresh every 30 seconds
   });
 
-  const { data: risks = [] } = useQuery({
+  const { data: risks = [] } = useQuery<RiskRegisterType[]>({
     queryKey: ["/api/risks"],
   });
 
-  const { data: releases = [] } = useQuery({
+  const { data: releases = [] } = useQuery<Releases[]>({
     queryKey: ["/api/releases"],
   });
 
-  const { data: settings } = useQuery({
+  const { data: settings } = useQuery<Settings>({
     queryKey: ["/api/settings"],
   });
 
   // Get high priority risks (score >= 12 or status = Open)
-  const highPriorityRisks = risks.filter((risk: any) => 
-    (risk.initialScore >= 12 || risk.residualScore >= 12) && risk.status !== "Closed"
+  const highPriorityRisks = risks.filter((risk) => 
+    (risk.initialScore >= 12 || (risk.residualScore && risk.residualScore >= 12)) && risk.status !== "Closed"
   ).slice(0, 2);
 
   // Get latest release
   const latestRelease = releases[0];
 
-  // Mock CE readiness checklist - in real app this would come from settings
+  // CE readiness checklist from settings
+  const checklistData = (settings?.ceReadinessChecklist as any) || {
+    intendedUseApproved: true,
+    riskAnalysisCompleted: true,
+    ifuDisclaimersLive: true,
+    vvEvidenceAttached: true,
+    pmsCadenceRunning: true,
+    gdprConsentScc: false
+  };
+  
   const checklistItems = [
-    { label: "Intended Use approved", completed: true },
-    { label: "Initial risk analysis completed", completed: true },
-    { label: "IFU/Disclaimers live in app", completed: true },
-    { label: "V&V evidence attached to latest release", completed: true },
-    { label: "PMS cadence running", completed: true },
-    { label: "GDPR consent + SCC documented", completed: false },
+    { label: "Intended Use approved", completed: checklistData.intendedUseApproved },
+    { label: "Initial risk analysis completed", completed: checklistData.riskAnalysisCompleted },
+    { label: "IFU/Disclaimers live in app", completed: checklistData.ifuDisclaimersLive },
+    { label: "V&V evidence attached to latest release", completed: checklistData.vvEvidenceAttached },
+    { label: "PMS cadence running", completed: checklistData.pmsCadenceRunning },
+    { label: "GDPR consent + SCC documented", completed: checklistData.gdprConsentScc },
   ];
 
   const completedCount = checklistItems.filter(item => item.completed).length;
@@ -74,6 +92,67 @@ export default function Dashboard() {
     { label: "New PMS Feedback", icon: MessageSquare, href: "/pms" },
     { label: "New Disclaimer", icon: FileText, href: "/disclaimers" },
   ];
+
+  const handleTechnicalFileExport = async () => {
+    try {
+      const response = await apiRequest("GET", "/api/exports/technical-file");
+      
+      // Create a simple PDF-like text format for now
+      let content = `HEEKO CE QMS - TECHNICAL FILE\n`;
+      content += `Generated: ${new Date(response.generatedAt).toLocaleString()}\n\n`;
+      content += `=== INTENDED USE ===\n`;
+      content += `${response.intendedUse?.body || 'Not defined'}\n\n`;
+      content += `=== RISK ANALYSIS ===\n`;
+      response.risks.forEach((risk: any) => {
+        content += `- ${risk.title} (Score: ${risk.residualScore || risk.initialScore}) - ${risk.status}\n`;
+      });
+      content += `\n=== ACTIVE DISCLAIMERS ===\n`;
+      response.disclaimers.forEach((disclaimer: any) => {
+        content += `${disclaimer.type}: ${disclaimer.text}\n`;
+      });
+      
+      // Download as text file
+      const blob = new Blob([content], { type: 'text/plain' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `heeko-technical-file-${new Date().toISOString().split('T')[0]}.txt`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Export failed:', error);
+    }
+  };
+
+  const handleDataExport = async () => {
+    try {
+      const tables = ['risks', 'test-cases', 'incidents', 'pms-feedback'];
+      const exports = await Promise.all(
+        tables.map(async (table) => {
+          const response = await apiRequest("GET", `/api/exports/csv/${table}`);
+          return { table, data: response };
+        })
+      );
+
+      let content = `HEEKO CE QMS - DATA EXPORT\nGenerated: ${new Date().toLocaleString()}\n\n`;
+      
+      exports.forEach(({ table, data }) => {
+        content += `=== ${table.toUpperCase().replace('-', ' ')} (${data.records} records) ===\n`;
+        content += data.csv || 'No data';
+        content += '\n\n';
+      });
+
+      const blob = new Blob([content], { type: 'text/plain' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `heeko-data-export-${new Date().toISOString().split('T')[0]}.csv`;
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Data export failed:', error);
+    }
+  };
 
   return (
     <>
@@ -97,11 +176,19 @@ export default function Dashboard() {
             </div>
             {/* Export Actions */}
             <div className="flex space-x-2">
-              <Button variant="outline" data-testid="export-technical-file">
+              <Button 
+                variant="outline" 
+                data-testid="export-technical-file"
+                onClick={handleTechnicalFileExport}
+              >
                 <FileDown className="mr-2 h-4 w-4" />
                 Technical File PDF
               </Button>
-              <Button variant="outline" data-testid="export-data">
+              <Button 
+                variant="outline" 
+                data-testid="export-data"
+                onClick={handleDataExport}
+              >
                 <Download className="mr-2 h-4 w-4" />
                 Data Export
               </Button>
@@ -116,7 +203,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <KPICard
             title="Open High Risks"
-            value={kpisLoading ? "..." : kpis?.openHighRisks || 0}
+            value={kpisLoading ? "..." : (kpis?.openHighRisks ?? 0)}
             subtitle="S4+ or P4+ severity"
             icon={<AlertTriangle className="h-6 w-6" />}
             color="destructive"
@@ -124,7 +211,7 @@ export default function Dashboard() {
           
           <KPICard
             title="CAPA Overdue"
-            value={kpisLoading ? "..." : kpis?.overdueCAPAs || 0}
+            value={kpisLoading ? "..." : (kpis?.overdueCAPAs ?? 0)}
             subtitle="Past due date"
             icon={<Clock className="h-6 w-6" />}
             color="warning"
@@ -132,7 +219,7 @@ export default function Dashboard() {
           
           <KPICard
             title="Pending Approvals"
-            value={kpisLoading ? "..." : kpis?.pendingApprovals || 0}
+            value={kpisLoading ? "..." : (kpis?.pendingApprovals ?? 0)}
             subtitle="Releases ready for QA"
             icon={<CheckCircle className="h-6 w-6" />}
             color="default"
@@ -140,7 +227,7 @@ export default function Dashboard() {
           
           <KPICard
             title="Docs to Review"
-            value={kpisLoading ? "..." : kpis?.docsToReview || 0}
+            value={kpisLoading ? "..." : (kpis?.docsToReview ?? 0)}
             subtitle="Older than 12 months"
             icon={<FileText className="h-6 w-6" />}
             color="success"

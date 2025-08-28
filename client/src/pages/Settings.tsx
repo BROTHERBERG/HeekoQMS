@@ -15,11 +15,11 @@ export default function Settings() {
   const [isEditing, setIsEditing] = useState(false);
   const { toast } = useToast();
 
-  const { data: settings, isLoading } = useQuery({
+  const { data: settings, isLoading } = useQuery<SettingsType>({
     queryKey: ["/api/settings"],
   });
 
-  const { data: intendedUse } = useQuery({
+  const { data: intendedUse } = useQuery<any>({
     queryKey: ["/api/intended-use"],
   });
 
@@ -92,7 +92,7 @@ export default function Settings() {
   };
 
   const handleChecklistToggle = (key: string, value: boolean) => {
-    if (!settings?.ceReadinessChecklist) return;
+    if (!(settings as any)?.ceReadinessChecklist) return;
     
     const currentChecklist = typeof settings.ceReadinessChecklist === 'string' 
       ? JSON.parse(settings.ceReadinessChecklist)
@@ -106,7 +106,7 @@ export default function Settings() {
     updateChecklistMutation.mutate(updatedChecklist);
   };
 
-  const checklist = settings?.ceReadinessChecklist 
+  const checklist = (settings as any)?.ceReadinessChecklist 
     ? typeof settings.ceReadinessChecklist === 'string' 
       ? JSON.parse(settings.ceReadinessChecklist)
       : settings.ceReadinessChecklist
@@ -172,15 +172,15 @@ export default function Settings() {
           <CardContent className="space-y-4">
             <div>
               <div className="text-sm font-medium text-muted-foreground">Company Name</div>
-              <div className="text-lg">{settings?.companyName || "Not configured"}</div>
+              <div className="text-lg">{(settings as any)?.companyName || "Not configured"}</div>
             </div>
             <div>
               <div className="text-sm font-medium text-muted-foreground">Address</div>
-              <div className="text-sm">{settings?.companyAddress || "Not configured"}</div>
+              <div className="text-sm">{(settings as any)?.companyAddress || "Not configured"}</div>
             </div>
             <div>
               <div className="text-sm font-medium text-muted-foreground">Logo</div>
-              {settings?.logoUrl ? (
+              {(settings as any)?.logoUrl ? (
                 <div className="flex items-center space-x-2">
                   <img 
                     src={settings.logoUrl} 
@@ -210,11 +210,11 @@ export default function Settings() {
           <CardContent className="space-y-4">
             <div>
               <div className="text-sm font-medium text-muted-foreground">Name</div>
-              <div className="text-lg">{settings?.ceSignerName || "Not configured"}</div>
+              <div className="text-lg">{(settings as any)?.ceSignerName || "Not configured"}</div>
             </div>
             <div>
               <div className="text-sm font-medium text-muted-foreground">Title</div>
-              <div className="text-lg">{settings?.ceSignerTitle || "Not configured"}</div>
+              <div className="text-lg">{(settings as any)?.ceSignerTitle || "Not configured"}</div>
             </div>
           </CardContent>
         </Card>
@@ -230,19 +230,19 @@ export default function Settings() {
           <CardContent className="space-y-4">
             <div>
               <div className="text-sm font-medium text-muted-foreground">Emergency Numbers</div>
-              <div className="text-lg">{settings?.emergencyNumbers || "15/112"}</div>
+              <div className="text-lg">{(settings as any)?.emergencyNumbers || "15/112"}</div>
             </div>
             <div className="grid grid-cols-1 gap-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm">Slack Notifications</span>
-                <Badge variant={settings?.slackWebhook ? "default" : "secondary"}>
-                  {settings?.slackWebhook ? "Configured" : "Not configured"}
+                <Badge variant={(settings as any)?.slackWebhook ? "default" : "secondary"}>
+                  {(settings as any)?.slackWebhook ? "Configured" : "Not configured"}
                 </Badge>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm">Email Notifications</span>
-                <Badge variant={settings?.emailWebhook ? "default" : "secondary"}>
-                  {settings?.emailWebhook ? "Configured" : "Not configured"}
+                <Badge variant={(settings as any)?.emailWebhook ? "default" : "secondary"}>
+                  {(settings as any)?.emailWebhook ? "Configured" : "Not configured"}
                 </Badge>
               </div>
             </div>
@@ -261,7 +261,7 @@ export default function Settings() {
             <div>
               <div className="text-sm font-medium text-muted-foreground">Slack Webhook</div>
               <div className="text-sm">
-                {settings?.slackWebhook ? (
+                {(settings as any)?.slackWebhook ? (
                   <span className="text-green-600">✓ Configured</span>
                 ) : (
                   <span className="text-muted-foreground">Not configured</span>
@@ -271,7 +271,7 @@ export default function Settings() {
             <div>
               <div className="text-sm font-medium text-muted-foreground">Email Webhook</div>
               <div className="text-sm">
-                {settings?.emailWebhook ? (
+                {(settings as any)?.emailWebhook ? (
                   <span className="text-green-600">✓ Configured</span>
                 ) : (
                   <span className="text-muted-foreground">Not configured</span>

@@ -63,3 +63,27 @@ export function formatRiskScore(severity: string, probability: string, score?: n
   const calculatedScore = score || calculateRiskScore(severity, probability);
   return `${severity}×${probability}=${calculatedScore}`;
 }
+
+// Quality gate logic for releases
+export function calculateQualityGate(
+  impactedRisks: Array<{status: string}>,
+  executedTests: Array<{result: string}>
+): boolean {
+  // All impacted risks must be in Mitigated or Verified status
+  const risksOk = impactedRisks.every(risk => 
+    risk.status === "Mitigated" || risk.status === "Verified"
+  );
+  
+  // All executed tests must pass
+  const testsOk = executedTests.every(test => test.result === "Pass");
+  
+  return risksOk && testsOk;
+}
+
+// Check if release can be approved
+export function canApproveRelease(
+  status: string,
+  qualityGate: boolean
+): boolean {
+  return status === "QA" && qualityGate === true;
+}

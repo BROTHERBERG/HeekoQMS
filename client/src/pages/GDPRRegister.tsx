@@ -20,11 +20,11 @@ export default function GDPRRegisterPage() {
   const [view, setView] = useState<"gdpr" | "dpia">("gdpr");
   const { toast } = useToast();
 
-  const { data: gdprEntries = [], isLoading: gdprLoading } = useQuery({
+  const { data: gdprEntries = [], isLoading: gdprLoading } = useQuery<GDPRRegister[]>({
     queryKey: ["/api/gdpr-register"],
   });
 
-  const { data: dpiaEntries = [], isLoading: dpiaLoading } = useQuery({
+  const { data: dpiaEntries = [], isLoading: dpiaLoading } = useQuery<DPIA[]>({
     queryKey: ["/api/dpia"],
   });
 

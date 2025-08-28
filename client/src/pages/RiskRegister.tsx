@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
 import DataTable from "@/components/DataTable";
@@ -11,14 +13,24 @@ import StatusBadge from "@/components/StatusBadge";
 import { apiRequest } from "@/lib/api";
 import { formatDate } from "@/lib/api";
 import { RiskRegister as RiskRegisterType } from "@shared/schema";
+import { isHighPriorityRisk } from "@/lib/riskCalculations";
 
 export default function RiskRegister() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingRisk, setEditingRisk] = useState<RiskRegisterType | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [priorityFilter, setPriorityFilter] = useState<string>("");
   const { toast } = useToast();
 
-  const { data: risks = [], isLoading } = useQuery({
+  const { data: allRisks = [], isLoading } = useQuery<RiskRegisterType[]>({
     queryKey: ["/api/risks"],
+  });
+
+  // Apply filters
+  const risks = allRisks.filter((risk: RiskRegisterType) => {
+    if (statusFilter && risk.status !== statusFilter) return false;
+    if (priorityFilter === "high" && !isHighPriorityRisk(risk.severity, risk.probability, risk.initialScore)) return false;
+    return true;
   });
 
   const createMutation = useMutation({
@@ -155,6 +167,57 @@ export default function RiskRegister() {
   return (
     <div className="p-6">
       <Dialog open={isFormOpen} onOpenChange={setIsFormOpen}>
+        {/* Filters */}
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle>Risk Filters</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-4">
+              <div className="flex flex-col space-y-2">
+                <label className="text-sm font-medium">Status</label>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="All statuses" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="">All statuses</SelectItem>
+                    <SelectItem value="Open">Open</SelectItem>
+                    <SelectItem value="Mitigated">Mitigated</SelectItem>
+                    <SelectItem value="Verified">Verified</SelectItem>
+                    <SelectItem value="Closed">Closed</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              
+              <div className="flex flex-col space-y-2">
+                <label className="text-sm font-medium">Priority</label>
+                <Select value={priorityFilter} onValueChange={setPriorityFilter}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="All priorities" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="">All priorities</SelectItem>
+                    <SelectItem value="high">High priority only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              
+              <div className="flex items-end">
+                <Button 
+                  variant="outline" 
+                  onClick={() => {
+                    setStatusFilter("");
+                    setPriorityFilter("");
+                  }}
+                >
+                  Clear Filters
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
         <DataTable
           title="Risk Register"
           data={risks}

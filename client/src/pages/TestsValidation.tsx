@@ -19,7 +19,7 @@ export default function TestsValidation() {
   const [view, setView] = useState<"table" | "kanban">("table");
   const { toast } = useToast();
 
-  const { data: testCases = [], isLoading } = useQuery({
+  const { data: testCases = [], isLoading } = useQuery<TestCases[]>({
     queryKey: ["/api/test-cases"],
   });
 
@@ -90,7 +90,16 @@ export default function TestsValidation() {
   };
 
   const handleEdit = (test: TestCases) => {
-    setEditingTest(test);
+    // Convert null values to undefined for form compatibility
+    const testForForm = {
+      ...test,
+      steps: test.steps || undefined,
+      expected: test.expected || undefined,
+      result: test.result || undefined,
+      evidence: test.evidence || undefined,
+      relatedRequirement: test.relatedRequirement || undefined,
+    };
+    setEditingTest(testForForm as TestCases);
     setIsFormOpen(true);
   };
 

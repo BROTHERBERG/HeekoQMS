@@ -17,7 +17,7 @@ export default function AdvisoryBoardPage() {
   const [editingMeeting, setEditingMeeting] = useState<AdvisoryMeetings | null>(null);
   const { toast } = useToast();
 
-  const { data: meetings = [], isLoading } = useQuery({
+  const { data: meetings = [], isLoading } = useQuery<AdvisoryMeetings[]>({
     queryKey: ["/api/advisory-meetings"],
   });
 
@@ -88,7 +88,12 @@ export default function AdvisoryBoardPage() {
   };
 
   const handleEdit = (meeting: AdvisoryMeetings) => {
-    setEditingMeeting(meeting);
+    // Convert date to string format for form
+    const meetingWithStringDate = {
+      ...meeting,
+      date: meeting.date instanceof Date ? meeting.date.toISOString().split('T')[0] : meeting.date.toString().split('T')[0]
+    };
+    setEditingMeeting(meetingWithStringDate as AdvisoryMeetings);
     setIsFormOpen(true);
   };
 

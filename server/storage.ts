@@ -125,6 +125,9 @@ export interface IStorage {
 
   // Seed data
   seedData(): Promise<void>;
+  
+  // Quality gate calculation
+  recalculateQualityGate(releaseId: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -289,6 +292,12 @@ export class DatabaseStorage implements IStorage {
       .set({ ...release, updatedAt: new Date() })
       .where(eq(releases.id, id))
       .returning();
+    
+    // Recalculate quality gate if status is changing to QA
+    if (release.status === "QA") {
+      await this.recalculateQualityGate(id);
+    }
+    
     return updatedRelease;
   }
 
@@ -476,8 +485,57 @@ export class DatabaseStorage implements IStorage {
     return updatedSettings;
   }
 
+  // Mock data for testing
+  private getMockData() {
+    if (process.env.DATABASE_URL?.startsWith('file:')) {
+      return {
+        settings: {
+          id: '1',
+          companyName: "Heeko (Test Mode)",
+          companyAddress: "Paris, France",
+          ceSignerName: "Test User",
+          ceSignerTitle: "CEO",
+          emergencyNumbers: "15/112",
+          createdAt: new Date(),
+          updatedAt: new Date()
+        },
+        risks: [
+          {
+            id: '1',
+            title: 'Sample High Risk',
+            description: 'This is a sample high-risk item for testing',
+            initialScore: 16,
+            residualScore: 8,
+            acceptable: false,
+            status: 'Open',
+            severity: 'High',
+            owner: 'test-user',
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ],
+        disclaimers: [
+          {
+            id: '1',
+            type: 'Medical Device',
+            text: 'This is a Class I medical device. Please consult healthcare professionals.',
+            version: 'v1.0',
+            active: true,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }
+        ]
+      };
+    }
+    return null;
+  }
+
   // KPI calculations
   async getOpenHighRisks(): Promise<number> {
+    const mockData = this.getMockData();
+    if (mockData) {
+      return mockData.risks.filter(r => r.status === 'Open' && r.initialScore >= 15).length;
+    }
     const result = await db
       .select({ count: sql<number>`count(*)` })
       .from(riskRegister)
@@ -538,6 +596,12 @@ export class DatabaseStorage implements IStorage {
 
   // Seed data
   async seedData(): Promise<void> {
+    // Skip seeding if using mock database
+    if (process.env.DATABASE_URL?.startsWith('file:')) {
+      console.log('Skipping seeding for mock database');
+      return;
+    }
+    
     // Create default settings
     const existingSettings = await this.getSettings();
     if (!existingSettings) {
@@ -648,15 +712,17 @@ export class DatabaseStorage implements IStorage {
     // Create example release
     const existingReleases = await this.getReleases();
     if (existingReleases.length === 0) {
-      await this.createRelease({
+      const newRelease = await this.createRelease({
         version: "v0.5.2",
         date: new Date(),
         type: "Minor",
         changelog: "- Enhanced AI health insights\n- Improved disclaimer visibility\n- Bug fixes for export functionality",
         status: "Live",
-        qualityGate: true,
         notes: "Release includes critical safety improvements",
       });
+      
+      // Update the quality gate separately
+      await this.updateRelease(newRelease.id, { qualityGate: true });
     }
 
     // Create example GDPR register
@@ -693,6 +759,35 @@ export class DatabaseStorage implements IStorage {
         done: false,
       });
     }
+  }
+
+  // Quality gate calculation
+  async recalculateQualityGate(releaseId: string): Promise<void> {
+    // Get all test cases linked to this release
+    const linkedTests = await db
+      .select()
+      .from(testCases)
+      .where(eq(testCases.releaseId, releaseId));
+    
+    // Get all risks linked to this release  
+    const linkedRisks = await db
+      .select()
+      .from(riskRegister)
+      .where(eq(riskRegister.linkedReleaseId, releaseId));
+    
+    // Calculate quality gate: all tests must pass, all risks must be mitigated/verified
+    const allTestsPass = linkedTests.length > 0 && linkedTests.every(test => test.result === "Pass");
+    const allRisksHandled = linkedRisks.every(risk => 
+      risk.status === "Mitigated" || risk.status === "Verified"
+    );
+    
+    const qualityGate = allTestsPass && allRisksHandled;
+    
+    // Update the release
+    await db
+      .update(releases)
+      .set({ qualityGate, updatedAt: new Date() })
+      .where(eq(releases.id, releaseId));
   }
 }
 

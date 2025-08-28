@@ -2,8 +2,29 @@ import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    let errorData: any;
+    const contentType = res.headers.get("content-type");
+    
+    try {
+      if (contentType && contentType.indexOf("application/json") !== -1) {
+        errorData = await res.json();
+      } else {
+        errorData = { message: await res.text() || res.statusText };
+      }
+    } catch {
+      errorData = { message: res.statusText };
+    }
+
+    const error = new Error(errorData.message || `HTTP error! status: ${res.status}`);
+    (error as any).status = res.status;
+    (error as any).response = errorData;
+    
+    // Handle validation errors specifically
+    if (res.status === 400 && errorData?.errors) {
+      (error as any).validationErrors = errorData.errors;
+    }
+    
+    throw error;
   }
 }
 
@@ -11,7 +32,7 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
-): Promise<Response> {
+): Promise<any> {
   const res = await fetch(url, {
     method,
     headers: data ? { "Content-Type": "application/json" } : {},
@@ -20,7 +41,14 @@ export async function apiRequest(
   });
 
   await throwIfResNotOk(res);
-  return res;
+  
+  // Return JSON data for convenience
+  const contentType = res.headers.get("content-type");
+  if (contentType && contentType.indexOf("application/json") !== -1) {
+    return await res.json();
+  } else {
+    return await res.text();
+  }
 }
 
 type UnauthorizedBehavior = "returnNull" | "throw";
@@ -47,11 +75,30 @@ export const queryClient = new QueryClient({
       queryFn: getQueryFn({ on401: "throw" }),
       refetchInterval: false,
       refetchOnWindowFocus: false,
-      staleTime: Infinity,
-      retry: false,
+      staleTime: 1000 * 60 * 5, // 5 minutes
+      retry: (failureCount, error: any) => {
+        // Don't retry on 4xx errors (except 408, 429)
+        if (error?.status >= 400 && error?.status < 500) {
+          if (error.status === 408 || error.status === 429) {
+            return failureCount < 2;
+          }
+          return false;
+        }
+        
+        // Retry on network errors and 5xx errors, up to 3 times
+        return failureCount < 3;
+      },
+      retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
     },
     mutations: {
-      retry: false,
+      retry: (failureCount, error: any) => {
+        // Only retry network errors and 5xx server errors
+        if (error?.status >= 500 || error?.message?.includes('Failed to fetch')) {
+          return failureCount < 2;
+        }
+        return false;
+      },
+      retryDelay: 1000,
     },
   },
 });

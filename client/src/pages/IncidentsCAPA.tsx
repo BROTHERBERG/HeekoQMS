@@ -19,7 +19,7 @@ export default function IncidentsCAPAPage() {
   const [view, setView] = useState<"table" | "calendar">("table");
   const { toast } = useToast();
 
-  const { data: incidents = [], isLoading } = useQuery({
+  const { data: incidents = [], isLoading } = useQuery<IncidentsCAPA[]>({
     queryKey: ["/api/incidents"],
   });
 
@@ -100,7 +100,7 @@ export default function IncidentsCAPAPage() {
     }
   };
 
-  const isOverdue = (dueDate: string | null) => {
+  const isOverdue = (dueDate: string | Date | null) => {
     if (!dueDate) return false;
     return new Date(dueDate) < new Date();
   };
@@ -144,7 +144,7 @@ export default function IncidentsCAPAPage() {
             isOverdue(incident.dueDate) ? "text-red-600" : ""
           }`}>
             <Calendar className="h-4 w-4" />
-            <span>{formatDate(incident.dueDate)}</span>
+            <span>{formatDate(incident.dueDate?.toString() || "")}</span>
             {isOverdue(incident.dueDate) && (
               <Badge variant="destructive" className="text-xs">Overdue</Badge>
             )}
@@ -206,7 +206,7 @@ export default function IncidentsCAPAPage() {
               >
                 <div className="font-medium text-sm">{incident.title}</div>
                 <div className="text-xs text-red-600 mt-1">
-                  Due: {formatDate(incident.dueDate!)} ({incident.severity})
+                  Due: {formatDate(incident.dueDate?.toString() || "")} ({incident.severity})
                 </div>
                 <StatusBadge status={incident.status} className="mt-2" />
               </Card>
@@ -238,7 +238,7 @@ export default function IncidentsCAPAPage() {
               >
                 <div className="font-medium text-sm">{incident.title}</div>
                 <div className="text-xs text-muted-foreground mt-1">
-                  Due: {formatDate(incident.dueDate!)} ({incident.severity})
+                  Due: {formatDate(incident.dueDate?.toString() || "")} ({incident.severity})
                 </div>
                 <StatusBadge status={incident.status} className="mt-2" />
               </Card>

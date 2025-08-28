@@ -18,7 +18,7 @@ export default function DisclaimersIFUPage() {
   const [editingDisclaimer, setEditingDisclaimer] = useState<DisclaimersIFU | null>(null);
   const { toast } = useToast();
 
-  const { data: disclaimers = [], isLoading } = useQuery({
+  const { data: disclaimers = [], isLoading } = useQuery<DisclaimersIFU[]>({
     queryKey: ["/api/disclaimers"],
   });
 
@@ -168,7 +168,7 @@ export default function DisclaimersIFUPage() {
       render: (disclaimer: DisclaimersIFU) => (
         <div className="flex items-center space-x-2">
           <Switch
-            checked={disclaimer.active}
+            checked={disclaimer.active ?? false}
             onCheckedChange={() => handleToggleActive(disclaimer)}
             data-testid={`toggle-active-${disclaimer.id}`}
           />

@@ -18,7 +18,7 @@ export default function PMSFeedbackPage() {
   const [editingFeedback, setEditingFeedback] = useState<PMSFeedback | null>(null);
   const { toast } = useToast();
 
-  const { data: feedback = [], isLoading } = useQuery({
+  const { data: feedback = [], isLoading } = useQuery<PMSFeedback[]>({
     queryKey: ["/api/pms-feedback"],
   });
 

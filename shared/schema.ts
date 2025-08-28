@@ -357,7 +357,6 @@ export const insertReleasesSchema = createInsertSchema(releases).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
-  qualityGate: true,
 });
 
 export const insertIncidentsCAPASchema = createInsertSchema(incidentsCAPA).omit({

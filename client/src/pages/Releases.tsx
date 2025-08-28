@@ -18,7 +18,7 @@ export default function Releases() {
   const [editingRelease, setEditingRelease] = useState<ReleasesType | null>(null);
   const { toast } = useToast();
 
-  const { data: releases = [], isLoading } = useQuery({
+  const { data: releases = [], isLoading } = useQuery<ReleasesType[]>({
     queryKey: ["/api/releases"],
   });
 
