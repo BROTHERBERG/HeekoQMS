@@ -776,8 +776,8 @@ export class DatabaseStorage implements IStorage {
       .where(eq(riskRegister.linkedReleaseId, releaseId));
     
     // Calculate quality gate: all tests must pass, all risks must be mitigated/verified
-    const allTestsPass = linkedTests.length > 0 && linkedTests.every(test => test.result === "Pass");
-    const allRisksHandled = linkedRisks.every(risk => 
+    const allTestsPass = linkedTests.length > 0 && linkedTests.every((test: any) => test.result === "Pass");
+    const allRisksHandled = linkedRisks.every((risk: any) => 
       risk.status === "Mitigated" || risk.status === "Verified"
     );
     

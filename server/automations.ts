@@ -21,7 +21,7 @@ export class AutomationService {
 
     if (highRisks.length > 0) {
       notifications.push(`⚠️ ${highRisks.length} high-priority risk(s) require attention:
-${highRisks.map(r => `- ${r.title}`).join('\n')}`);
+${highRisks.map((r: any) => `- ${r.title}`).join('\n')}`);
     }
 
     return notifications;
@@ -44,7 +44,7 @@ ${highRisks.map(r => `- ${r.title}`).join('\n')}`);
 
     if (overdueIncidents.length > 0) {
       notifications.push(`🔴 ${overdueIncidents.length} CAPA(s) are overdue:
-${overdueIncidents.map(i => `- ${i.title} (Due: ${new Date(i.dueDate!).toLocaleDateString()})`).join('\n')}`);
+${overdueIncidents.map((i: any) => `- ${i.title} (Due: ${new Date(i.dueDate!).toLocaleDateString()})`).join('\n')}`);
     }
 
     return notifications;
@@ -94,13 +94,13 @@ ${overdueIncidents.map(i => `- ${i.title} (Due: ${new Date(i.dueDate!).toLocaleD
       .where(eq(riskRegister.linkedReleaseId, releaseId));
 
     // Check if all tests pass
-    const failedTests = linkedTests.filter(test => test.result !== "Pass");
+    const failedTests = linkedTests.filter((test: any) => test.result !== "Pass");
     if (failedTests.length > 0) {
       issues.push(`${failedTests.length} test(s) have not passed`);
     }
 
     // Check if all risks are handled
-    const unhandledRisks = linkedRisks.filter(risk => 
+    const unhandledRisks = linkedRisks.filter((risk: any) => 
       risk.status !== "Mitigated" && risk.status !== "Verified"
     );
     if (unhandledRisks.length > 0) {
@@ -141,7 +141,7 @@ ${overdueIncidents.map(i => `- ${i.title} (Due: ${new Date(i.dueDate!).toLocaleD
 
     if (staleDisclaimers.length > 0) {
       notifications.push(`📋 ${staleDisclaimers.length} disclaimer(s) require annual review:
-${staleDisclaimers.map(d => `- ${d.type} (Last approved: ${new Date(d.approvedAt!).toLocaleDateString()})`).join('\n')}`);
+${staleDisclaimers.map((d: any) => `- ${d.type} (Last approved: ${new Date(d.approvedAt!).toLocaleDateString()})`).join('\n')}`);
     }
 
     return notifications;
