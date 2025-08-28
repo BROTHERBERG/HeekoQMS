@@ -1,18 +1,9 @@
 {
   "version": 2,
-  "name": "heeko-qms",
   "builds": [
     {
       "src": "server/index.ts",
-      "use": "@vercel/node",
-      "config": {
-        "includeFiles": [
-          "server/**/*",
-          "shared/**/*",
-          "package.json",
-          "package-lock.json"
-        ]
-      }
+      "use": "@vercel/node"
     },
     {
       "src": "package.json",
@@ -35,13 +26,5 @@
       "src": "/(.*)",
       "dest": "/dist/$1"
     }
-  ],
-  "env": {
-    "NODE_ENV": "production"
-  },
-  "functions": {
-    "server/index.ts": {
-      "maxDuration": 30
-    }
-  }
+  ]
 }
