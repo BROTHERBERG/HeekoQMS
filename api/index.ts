@@ -36,7 +36,7 @@ app.use((req, res, next) => {
   next();
 });
 
-// Initialize routes without server.listen()
+// Initialize routes
 registerRoutes(app).then(() => {
   console.log('Routes registered successfully');
 }).catch((error) => {

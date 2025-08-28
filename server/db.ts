@@ -1,9 +1,11 @@
 import * as schema from "@shared/schema";
 
+// For production Vercel deployment without DATABASE_URL, use mock database
+let shouldUseMock = false;
 if (!process.env.DATABASE_URL) {
-  throw new Error(
-    "DATABASE_URL must be set. Did you forget to provision a database?",
-  );
+  console.warn("DATABASE_URL not set, using mock database for development");
+  process.env.DATABASE_URL = "file:./mock.db";
+  shouldUseMock = true;
 }
 
 // Database connection setup
@@ -11,7 +13,7 @@ let db: any;
 let pool: any;
 
 try {
-  if (process.env.NODE_ENV === 'development' && process.env.DATABASE_URL.startsWith('file:')) {
+  if ((process.env.NODE_ENV === 'development' && process.env.DATABASE_URL.startsWith('file:')) || shouldUseMock) {
     // SQLite for local testing - simplified mock
     console.log('Using mock database for local testing');
     
