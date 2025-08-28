@@ -6,13 +6,12 @@ if (!process.env.DATABASE_URL) {
   );
 }
 
-// For testing purposes, let's create a simple database connection
-// In production, this would use the proper Neon serverless connection
+// Database connection setup
 let db: any;
 let pool: any;
 
 try {
-  if (process.env.DATABASE_URL.startsWith('file:')) {
+  if (process.env.NODE_ENV === 'development' && process.env.DATABASE_URL.startsWith('file:')) {
     // SQLite for local testing - simplified mock
     console.log('Using mock database for local testing');
     
