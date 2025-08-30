@@ -128,6 +128,17 @@ export async function setupAuth(app: Express) {
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
+  // DEMO MODE: Skip authentication for Vercel deployment
+  if (process.env.VERCEL || !process.env.REPLIT_DOMAINS) {
+    // Mock user for demo
+    req.user = {
+      claims: {
+        sub: 'demo-user-123'
+      }
+    };
+    return next();
+  }
+
   const user = req.user as any;
 
   if (!req.isAuthenticated() || !user.expires_at) {

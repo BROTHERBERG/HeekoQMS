@@ -39,11 +39,13 @@ export default function Sidebar() {
   return (
     <div className="fixed inset-y-0 left-0 z-50 w-64 bg-card border-r border-border">
       {/* Logo/Header */}
-      <div className="flex items-center justify-center h-16 px-6 border-b border-border">
-        <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-            <Shield className="h-4 w-4 text-primary-foreground" />
-          </div>
+      <div className="flex items-center justify-start h-16 px-6 border-b border-border">
+        <div className="flex items-center space-x-3">
+          <img 
+            src="/heeko-logo-green.svg" 
+            alt="Heeko Logo" 
+            className="h-8 w-auto"
+          />
           <div>
             <h1 className="text-lg font-semibold text-foreground">Heeko CE QMS</h1>
             <p className="text-xs text-muted-foreground">Class I Compliance</p>

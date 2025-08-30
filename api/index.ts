@@ -51,4 +51,5 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error(err);
 });
 
+// For Vercel serverless functions, we need to export the app as a handler
 export default app;

@@ -602,6 +602,23 @@ export class DatabaseStorage implements IStorage {
       return;
     }
     
+    // Create demo user for Vercel deployment
+    if (process.env.VERCEL || !process.env.REPLIT_DOMAINS) {
+      const existingUser = await this.getUser('demo-user-123');
+      if (!existingUser) {
+        await this.upsertUser({
+          id: 'demo-user-123',
+          email: 'demo@heeko.com',
+          firstName: 'Demo',
+          lastName: 'User',
+          role: 'admin',
+          createdAt: new Date(),
+          updatedAt: new Date()
+        });
+        console.log('Created demo user for Vercel deployment');
+      }
+    }
+    
     // Create default settings
     const existingSettings = await this.getSettings();
     if (!existingSettings) {
