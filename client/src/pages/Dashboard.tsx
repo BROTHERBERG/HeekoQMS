@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
+import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +34,7 @@ interface KPIData {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const [, navigate] = useLocation();
   
   // Initialize app on first load
   useEffect(() => {
@@ -294,7 +296,7 @@ export default function Dashboard() {
                       key={index}
                       variant="outline"
                       className="flex items-center justify-between p-3 h-auto"
-                      onClick={() => window.location.href = action.href}
+                      onClick={() => navigate(action.href)}
                       data-testid={`quick-action-${action.label.toLowerCase().replace(/\s+/g, '-')}`}
                     >
                       <div className="flex items-center space-x-3">
@@ -317,7 +319,7 @@ export default function Dashboard() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>High Priority Risks</CardTitle>
-                <Button variant="link" onClick={() => window.location.href = "/risks"}>
+                <Button variant="link" onClick={() => navigate("/risks")}>
                   View All
                 </Button>
               </div>
@@ -371,7 +373,7 @@ export default function Dashboard() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle>Latest Release</CardTitle>
-                <Button variant="link" onClick={() => window.location.href = "/releases"}>
+                <Button variant="link" onClick={() => navigate("/releases")}>
                   View All
                 </Button>
               </div>
