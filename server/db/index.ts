@@ -17,12 +17,26 @@ if (!connectionString) {
   throw new Error("Database connection string not found. Check your environment variables.");
 }
 
-// Create connection with proper configuration for serverless
-const client = postgres(connectionString, {
-  max: process.env.NODE_ENV === 'production' ? 1 : 10, // Limit connections in serverless
-  idle_timeout: 20, // Close idle connections after 20s
-  max_lifetime: 60 * 30, // Close connections after 30 minutes
-});
+// Create connection with different settings for production vs development
+let client: postgres.Sql;
+
+if (process.env.NODE_ENV === 'production' && process.env.VERCEL) {
+  // Production: Optimize for serverless
+  client = postgres(connectionString, {
+    max: 1, // Single connection for serverless
+    idle_timeout: 0, // Don't timeout in serverless
+    max_lifetime: 0, // Don't expire connections
+    prepare: false, // Disable prepared statements for better compatibility
+    onnotice: () => {}, // Disable notices in production
+  });
+} else {
+  // Development: Use connection pooling
+  client = postgres(connectionString, {
+    max: 10,
+    idle_timeout: 20,
+    max_lifetime: 60 * 30,
+  });
+}
 
 // Create Drizzle instance with schema
 export const db = drizzle(client, { schema });
