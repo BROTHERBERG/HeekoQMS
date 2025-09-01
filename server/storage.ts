@@ -36,8 +36,8 @@ import {
   type Settings,
   type InsertSettings,
 } from "@shared/schema";
-import { db } from "./db";
-import { eq, and, gte, desc, sql, or } from "drizzle-orm";
+import { db } from "./db/index";
+import { eq, and, gte, lt, desc, sql, or } from "drizzle-orm";
 
 export interface IStorage {
   // User operations (mandatory for Replit Auth)
@@ -536,14 +536,16 @@ export class DatabaseStorage implements IStorage {
     if (mockData) {
       return mockData.risks.filter(r => r.status === 'Open' && r.initialScore >= 15).length;
     }
+    
+    // Use initial or residual score >= 12 as "high risk" (S4P3 or higher)
     const result = await db
       .select({ count: sql<number>`count(*)` })
       .from(riskRegister)
       .where(
         and(
           or(
-            sql`substring(${riskRegister.severity}, 2)::int >= 4`,
-            sql`substring(${riskRegister.probability}, 2)::int >= 4`
+            sql`${riskRegister.initialScore} >= 12`,
+            sql`${riskRegister.residualScore} >= 12`
           ),
           sql`${riskRegister.status} != 'Closed'`
         )
@@ -552,13 +554,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getOverdueCAPAs(): Promise<number> {
-    const today = new Date();
     const result = await db
       .select({ count: sql<number>`count(*)` })
       .from(incidentsCAPA)
       .where(
         and(
-          sql`${incidentsCAPA.dueDate} < ${today}`,
+          sql`${incidentsCAPA.dueDate} < NOW()`,
           sql`${incidentsCAPA.status} != 'Closed'`
         )
       );
@@ -579,16 +580,13 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getDocsToReview(): Promise<number> {
-    const twelveMonthsAgo = new Date();
-    twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
-    
     const result = await db
       .select({ count: sql<number>`count(*)` })
       .from(disclaimersIFU)
       .where(
         and(
           eq(disclaimersIFU.active, true),
-          sql`${disclaimersIFU.approvedAt} < ${twelveMonthsAgo}`
+          sql`${disclaimersIFU.approvedAt} < NOW() - INTERVAL '12 months'`
         )
       );
     return result[0]?.count || 0;
