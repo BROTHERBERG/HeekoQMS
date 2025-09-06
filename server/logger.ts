@@ -1,5 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import { env, isProduction } from './env';
+import * as Sentry from '@sentry/node';
 
 // Log levels
 export enum LogLevel {
@@ -29,11 +31,27 @@ interface LogEntry {
 class Logger {
   private logLevel: LogLevel;
   private logDirectory: string;
+  private useFileLogging: boolean;
 
   constructor() {
-    this.logLevel = process.env.NODE_ENV === 'production' ? LogLevel.INFO : LogLevel.DEBUG;
+    this.logLevel = this.parseLogLevel(env.LOG_LEVEL);
     this.logDirectory = path.join(process.cwd(), 'logs');
-    this.ensureLogDirectory();
+    // Only use file logging in development or when explicitly enabled
+    this.useFileLogging = !isProduction() || env.ENABLE_FILE_LOGGING === 'true';
+    
+    if (this.useFileLogging) {
+      this.ensureLogDirectory();
+    }
+  }
+  
+  private parseLogLevel(level: string): LogLevel {
+    switch (level.toLowerCase()) {
+      case 'error': return LogLevel.ERROR;
+      case 'warn': return LogLevel.WARN;
+      case 'info': return LogLevel.INFO;
+      case 'debug': return LogLevel.DEBUG;
+      default: return LogLevel.INFO;
+    }
   }
 
   private ensureLogDirectory(): void {
@@ -42,28 +60,65 @@ class Logger {
     }
   }
 
-  private formatMessage(level: string, message: string, context?: string, metadata?: Record<string, any>): string {
+  private formatMessage(level: string, message: string, context?: string, metadata?: Record<string, any>): LogEntry {
     const timestamp = new Date().toISOString();
-    const logEntry: LogEntry = {
+    return {
       timestamp,
       level: level.toUpperCase(),
       message,
       ...(context && { context }),
-      ...(metadata && metadata)
+      ...(metadata && metadata),
+      service: 'heeko-qms',
+      version: process.env.npm_package_version || '1.0.0',
+      environment: env.NODE_ENV,
     };
-
-    return JSON.stringify(logEntry);
   }
 
-  private writeToFile(filename: string, message: string): void {
+  private writeToFile(filename: string, logEntry: LogEntry): void {
+    if (!this.useFileLogging) return;
+    
     const logFile = path.join(this.logDirectory, filename);
-    const logMessage = message + '\n';
+    const logMessage = JSON.stringify(logEntry) + '\n';
 
     try {
       fs.appendFileSync(logFile, logMessage, 'utf8');
     } catch (error) {
       console.error('Failed to write to log file:', error);
-      console.log('Original log message:', message);
+      this.outputToStdout(logEntry);
+    }
+  }
+  
+  private outputToStdout(logEntry: LogEntry): void {
+    if (isProduction()) {
+      // Production: JSON output to stdout for log aggregation
+      console.log(JSON.stringify(logEntry));
+    } else {
+      // Development: Formatted colored output
+      const levelColors = {
+        ERROR: '\x1b[31m', // Red
+        WARN: '\x1b[33m',  // Yellow
+        INFO: '\x1b[36m',  // Cyan
+        DEBUG: '\x1b[90m', // Gray
+        SECURITY: '\x1b[31m', // Red
+        AUDIT: '\x1b[32m', // Green
+        HTTP: '\x1b[0m',   // Default
+        PERFORMANCE: '\x1b[35m', // Magenta
+      };
+      
+      const color = levelColors[logEntry.level as keyof typeof levelColors] || '\x1b[0m';
+      const resetColor = '\x1b[0m';
+      
+      const contextStr = logEntry.context ? ` [${logEntry.context}]` : '';
+      const requestIdStr = logEntry.requestId ? ` [${logEntry.requestId}]` : '';
+      
+      console.log(
+        `${color}[${logEntry.level}]${resetColor} ${logEntry.timestamp}${contextStr}${requestIdStr} ${logEntry.message}`
+      );
+      
+      // Show additional metadata in development
+      if (logEntry.error) {
+        console.error(logEntry.error);
+      }
     }
   }
 
@@ -79,59 +134,78 @@ class Logger {
         name: error.name,
         message: error.message,
         stack: error.stack,
-        ...error
+        code: error.code,
+        statusCode: error.statusCode || error.status,
       }
     } : {};
 
-    const logMessage = this.formatMessage('ERROR', message, context, { ...metadata, ...errorData });
+    const logEntry = this.formatMessage('ERROR', message, context, { ...metadata, ...errorData });
     
-    console.error('\x1b[31m[ERROR]\x1b[0m', message, error);
-    this.writeToFile('error.log', logMessage);
-    this.writeToFile('app.log', logMessage);
+    this.outputToStdout(logEntry);
+    this.writeToFile('error.log', logEntry);
+    this.writeToFile('app.log', logEntry);
 
-    // In production, send to external monitoring service
-    if (process.env.NODE_ENV === 'production') {
-      this.sendToMonitoring('error', logMessage);
+    // Send to Sentry if configured
+    if (env.SENTRY_DSN && error) {
+      Sentry.captureException(error, {
+        tags: { context },
+        extra: metadata,
+      });
     }
+
+    // Send to external monitoring service
+    this.sendToMonitoring('error', JSON.stringify(logEntry));
   }
 
   warn(message: string, context?: string, metadata?: Record<string, any>): void {
     if (!this.shouldLog(LogLevel.WARN)) return;
 
-    const logMessage = this.formatMessage('WARN', message, context, metadata);
+    const logEntry = this.formatMessage('WARN', message, context, metadata);
     
-    console.warn('\x1b[33m[WARN]\x1b[0m', message);
-    this.writeToFile('app.log', logMessage);
+    this.outputToStdout(logEntry);
+    this.writeToFile('app.log', logEntry);
+    
+    // Send warnings to Sentry if they seem important
+    if (env.SENTRY_DSN && (context === 'SECURITY' || message.includes('CRITICAL'))) {
+      Sentry.captureMessage(message, 'warning');
+    }
   }
 
   info(message: string, context?: string, metadata?: Record<string, any>): void {
     if (!this.shouldLog(LogLevel.INFO)) return;
 
-    const logMessage = this.formatMessage('INFO', message, context, metadata);
+    const logEntry = this.formatMessage('INFO', message, context, metadata);
     
-    console.info('\x1b[36m[INFO]\x1b[0m', message);
-    this.writeToFile('app.log', logMessage);
+    this.outputToStdout(logEntry);
+    this.writeToFile('app.log', logEntry);
   }
 
   debug(message: string, context?: string, metadata?: Record<string, any>): void {
     if (!this.shouldLog(LogLevel.DEBUG)) return;
 
-    const logMessage = this.formatMessage('DEBUG', message, context, metadata);
+    const logEntry = this.formatMessage('DEBUG', message, context, metadata);
     
-    console.debug('\x1b[90m[DEBUG]\x1b[0m', message);
-    this.writeToFile('debug.log', logMessage);
+    this.outputToStdout(logEntry);
+    this.writeToFile('debug.log', logEntry);
   }
 
   // Security-specific logging
   security(message: string, metadata?: Record<string, any>): void {
-    const logMessage = this.formatMessage('SECURITY', message, 'SECURITY', metadata);
+    const logEntry = this.formatMessage('SECURITY', message, 'SECURITY', metadata);
     
-    console.warn('\x1b[31m[SECURITY]\x1b[0m', message);
-    this.writeToFile('security.log', logMessage);
-    this.writeToFile('app.log', logMessage);
+    this.outputToStdout(logEntry);
+    this.writeToFile('security.log', logEntry);
+    this.writeToFile('app.log', logEntry);
 
-    // Always send security events to monitoring
-    this.sendToMonitoring('security', logMessage);
+    // Always send security events to Sentry and monitoring
+    if (env.SENTRY_DSN) {
+      Sentry.captureMessage(message, 'warning', {
+        tags: { type: 'security' },
+        extra: metadata,
+      });
+    }
+    
+    this.sendToMonitoring('security', JSON.stringify(logEntry));
   }
 
   // Audit logging for compliance
@@ -145,11 +219,11 @@ class Logger {
       ...metadata
     };
 
-    const logMessage = this.formatMessage('AUDIT', `${action} ${resourceType}:${resourceId}`, 'AUDIT', auditData);
+    const logEntry = this.formatMessage('AUDIT', `${action} ${resourceType}:${resourceId}`, 'AUDIT', auditData);
     
-    console.info('\x1b[32m[AUDIT]\x1b[0m', `User ${userId} performed ${action} on ${resourceType}:${resourceId}`);
-    this.writeToFile('audit.log', logMessage);
-    this.writeToFile('app.log', logMessage);
+    this.outputToStdout(logEntry);
+    this.writeToFile('audit.log', logEntry);
+    this.writeToFile('app.log', logEntry);
   }
 
   // Performance logging
@@ -161,16 +235,26 @@ class Logger {
       ...metadata
     };
 
-    if (duration > 1000) { // Log slow operations (> 1 second)
-      const logMessage = this.formatMessage('PERFORMANCE', `Slow operation: ${operation}`, 'PERFORMANCE', perfData);
+    const threshold = isProduction() ? 5000 : 1000; // Higher threshold in production
+    
+    if (duration > threshold) {
+      const logEntry = this.formatMessage('PERFORMANCE', `Slow operation: ${operation} (${duration}ms)`, 'PERFORMANCE', perfData);
       
-      console.warn('\x1b[35m[PERF]\x1b[0m', `Slow operation: ${operation} (${duration}ms)`);
-      this.writeToFile('performance.log', logMessage);
+      this.outputToStdout(logEntry);
+      this.writeToFile('performance.log', logEntry);
+      
+      // Send performance issues to Sentry
+      if (env.SENTRY_DSN && duration > threshold * 2) {
+        Sentry.captureMessage(`Slow operation: ${operation}`, 'warning', {
+          tags: { type: 'performance' },
+          extra: perfData,
+        });
+      }
     }
   }
 
   // HTTP request logging
-  httpRequest(method: string, path: string, status: number, duration: number, ip?: string, userId?: string, userAgent?: string): void {
+  httpRequest(method: string, path: string, status: number, duration: number, ip?: string, userId?: string, userAgent?: string, requestId?: string): void {
     const requestData = {
       method,
       path,
@@ -179,15 +263,22 @@ class Logger {
       ip,
       userId,
       userAgent,
+      requestId,
       timestamp: new Date().toISOString()
     };
 
-    const logMessage = this.formatMessage('HTTP', `${method} ${path} ${status} ${duration}ms`, 'HTTP', requestData);
+    const logEntry = this.formatMessage('HTTP', `${method} ${path} ${status} ${duration}ms`, 'HTTP', requestData);
     
-    const statusColor = status >= 500 ? '\x1b[31m' : status >= 400 ? '\x1b[33m' : '\x1b[32m';
-    console.info(`${statusColor}[HTTP]\x1b[0m`, `${method} ${path} ${status} ${duration}ms`);
+    this.outputToStdout(logEntry);
+    this.writeToFile('access.log', logEntry);
     
-    this.writeToFile('access.log', logMessage);
+    // Log errors to Sentry
+    if (env.SENTRY_DSN && status >= 500) {
+      Sentry.captureMessage(`HTTP ${status}: ${method} ${path}`, 'error', {
+        tags: { type: 'http_error' },
+        extra: requestData,
+      });
+    }
   }
 
   private sendToMonitoring(level: string, message: string): void {
@@ -280,10 +371,9 @@ export const logger = new Logger();
 // Express middleware for request logging
 export function requestLogger(req: any, res: any, next: any) {
   const startTime = Date.now();
-  const requestId = Math.random().toString(36).substring(7);
   
-  // Add request ID to request object
-  req.requestId = requestId;
+  // Use existing request ID from requestIdMiddleware
+  const requestId = req.requestId || 'unknown';
   
   res.on('finish', () => {
     const duration = Date.now() - startTime;
@@ -296,7 +386,8 @@ export function requestLogger(req: any, res: any, next: any) {
       duration,
       req.ip,
       userId,
-      req.headers['user-agent']
+      req.headers['user-agent'],
+      req.requestId
     );
   });
   

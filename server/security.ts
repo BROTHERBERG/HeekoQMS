@@ -158,44 +158,8 @@ export function ipWhitelist(allowedIPs: string[]) {
   };
 }
 
-// Security headers middleware
-export function securityHeaders(req: Request, res: Response, next: NextFunction) {
-  // Content Security Policy
-  res.setHeader('Content-Security-Policy', 
-    "default-src 'self'; " +
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com; " +
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-    "font-src 'self' https://fonts.gstatic.com; " +
-    "img-src 'self' data: https:; " +
-    "connect-src 'self' https:; " +
-    "frame-ancestors 'none';"
-  );
-  
-  // Prevent MIME type sniffing
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  
-  // Prevent clickjacking
-  res.setHeader('X-Frame-Options', 'DENY');
-  
-  // Enable XSS protection
-  res.setHeader('X-XSS-Protection', '1; mode=block');
-  
-  // Force HTTPS
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  
-  // Prevent information disclosure
-  res.removeHeader('X-Powered-By');
-  res.setHeader('Server', 'Heeko-QMS');
-  
-  // Referrer policy
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  
-  // Permissions policy
-  res.setHeader('Permissions-Policy', 
-    'camera=(), microphone=(), geolocation=(), interest-cohort=()');
-  
-  next();
-}
+// Legacy security headers - DEPRECATED
+// Use Helmet middleware in middleware/security.ts instead
 
 // Request logging middleware for security monitoring
 export function securityLogger(req: Request, res: Response, next: NextFunction) {

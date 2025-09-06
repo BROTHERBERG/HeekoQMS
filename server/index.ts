@@ -1,4 +1,10 @@
 import 'dotenv/config';
+// Import and validate environment first
+import { env, logEnvironmentInfo } from './env';
+// Initialize Sentry early
+import { initSentry, closeSentry } from './sentry';
+initSentry();
+
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
@@ -57,12 +63,17 @@ app.use((req, res, next) => {
     serveStatic(app);
   }
 
+  // Log environment configuration
+  logEnvironmentInfo();
+  
   // ALWAYS serve the app on the port specified in the environment variable PORT
   // Other ports are firewalled. Default to 5000 if not specified.
   // this serves both the API and the client.
   // It is the only port that is not firewalled.
-  const port = parseInt(process.env.PORT || '4000', 10);
+  const port = env.PORT;
   server.listen(port, () => {
-    log(`serving on port ${port}`);
+    log(`🚀 Heeko QMS serving on port ${port}`);
+    log(`🌍 Environment: ${env.NODE_ENV}`);
+    log(`🔐 Demo Mode: ${env.DEMO_MODE ? 'ON' : 'OFF'}`);
   });
 })();

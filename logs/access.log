@@ -23,3 +23,4 @@
 {"timestamp":"2025-09-01T08:32:35.974Z","level":"HTTP","message":"GET /api/intended-use 200 5ms","context":"HTTP","method":"GET","path":"/api/intended-use","status":200,"duration":5,"ip":"::1","userAgent":"curl/8.7.1"}
 {"timestamp":"2025-09-01T09:18:59.169Z","level":"HTTP","message":"GET /dashboard 200 24ms","context":"HTTP","method":"GET","path":"/dashboard","status":200,"duration":24,"ip":"::1","userAgent":"curl/8.7.1"}
 {"timestamp":"2025-09-01T09:19:04.311Z","level":"HTTP","message":"GET / 200 3ms","context":"HTTP","method":"GET","path":"/","status":200,"duration":3,"ip":"::1","userAgent":"curl/8.7.1"}
+{"timestamp":"2025-09-01T21:39:32.821Z","level":"HTTP","message":"GET / 200 55ms","context":"HTTP","method":"GET","path":"/","status":200,"duration":55,"ip":"::1","userAgent":"curl/8.7.1"}

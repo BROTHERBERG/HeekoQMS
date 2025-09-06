@@ -7,40 +7,51 @@ import type { Express, RequestHandler } from "express";
 import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { storage } from "./storage";
+import { env, isDemoMode, isProduction } from "./env";
+import crypto from "crypto";
 
-if (!process.env.REPLIT_DOMAINS) {
-  throw new Error("Environment variable REPLIT_DOMAINS not provided");
+// Validate authentication configuration at startup
+if (!isDemoMode() && !env.REPLIT_DOMAINS && !env.NEXT_PUBLIC_SUPABASE_URL) {
+  throw new Error("Authentication not configured: Either set DEMO_MODE=true, configure Replit OIDC, or configure Supabase");
 }
 
 const getOidcConfig = memoize(
   async () => {
     return await client.discovery(
-      new URL(process.env.ISSUER_URL ?? "https://replit.com/oidc"),
-      process.env.REPL_ID!
+      new URL(env.ISSUER_URL ?? "https://replit.com/oidc"),
+      env.REPL_ID!
     );
   },
   { maxAge: 3600 * 1000 }
 );
 
+// Generate session rotation token
+function generateSessionRotationToken(): string {
+  return crypto.randomBytes(32).toString('hex');
+}
+
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
   const pgStore = connectPg(session);
   const sessionStore = new pgStore({
-    conString: process.env.DATABASE_URL,
+    conString: env.DATABASE_URL,
     createTableIfMissing: false,
     ttl: sessionTtl,
     tableName: "sessions",
   });
   return session({
-    secret: process.env.SESSION_SECRET!,
+    secret: env.SESSION_SECRET,
     store: sessionStore,
     resave: false,
     saveUninitialized: false,
+    name: 'heeko-qms-session', // Custom session name
     cookie: {
       httpOnly: true,
-      secure: true,
+      secure: isProduction(), // Only secure in production
+      sameSite: 'lax', // CSRF protection
       maxAge: sessionTtl,
     },
+    rolling: true, // Reset expiry on activity
   });
 }
 
@@ -52,6 +63,7 @@ function updateUserSession(
   user.access_token = tokens.access_token;
   user.refresh_token = tokens.refresh_token;
   user.expires_at = user.claims?.exp;
+  user.sessionRotationToken = generateSessionRotationToken(); // Add session rotation
 }
 
 async function upsertUser(
@@ -84,8 +96,12 @@ export async function setupAuth(app: Express) {
     verified(null, user);
   };
 
-  for (const domain of process.env
-    .REPLIT_DOMAINS!.split(",")) {
+  if (!env.REPLIT_DOMAINS) {
+    console.warn('⚠️  Replit OIDC not configured, skipping OIDC setup');
+    return;
+  }
+
+  for (const domain of env.REPLIT_DOMAINS.split(",")) {
     const strategy = new Strategy(
       {
         name: `replitauth:${domain}`,
@@ -116,33 +132,65 @@ export async function setupAuth(app: Express) {
   });
 
   app.get("/api/logout", (req, res) => {
+    const sessionId = req.sessionID;
     req.logout(() => {
-      res.redirect(
-        client.buildEndSessionUrl(config, {
-          client_id: process.env.REPL_ID!,
-          post_logout_redirect_uri: `${req.protocol}://${req.hostname}`,
-        }).href
-      );
+      // Destroy session completely
+      req.session.destroy((err) => {
+        if (err) {
+          console.error('Error destroying session:', err);
+        }
+        
+        // Clear session cookie
+        res.clearCookie('heeko-qms-session');
+        
+        if (env.REPLIT_DOMAINS) {
+          res.redirect(
+            client.buildEndSessionUrl(config, {
+              client_id: env.REPL_ID!,
+              post_logout_redirect_uri: `${req.protocol}://${req.hostname}`,
+            }).href
+          );
+        } else {
+          res.redirect('/');
+        }
+      });
     });
   });
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
-  // DEMO MODE: Skip authentication for Vercel deployment
-  if (process.env.VERCEL || !process.env.REPLIT_DOMAINS) {
-    // Mock user for demo
+  // CRITICAL SECURITY FIX: Only allow demo mode if explicitly enabled
+  if (isDemoMode()) {
+    console.warn('⚠️  Running in DEMO MODE - authentication bypassed');
+    
+    // Mock user for demo with limited permissions
     req.user = {
       claims: {
-        sub: 'demo-user-123'
+        sub: 'demo-user-123',
+        email: 'demo@heeko.app',
+        first_name: 'Demo',
+        last_name: 'User'
       }
     };
     return next();
   }
 
+  // Production authentication required
+  if (isProduction() && (!env.REPLIT_DOMAINS && !env.NEXT_PUBLIC_SUPABASE_URL)) {
+    console.error('🚨 CRITICAL: No authentication configured in production!');
+    return res.status(500).json({ 
+      message: "Authentication not configured",
+      error: "Server configuration error" 
+    });
+  }
+
   const user = req.user as any;
 
-  if (!req.isAuthenticated() || !user.expires_at) {
-    return res.status(401).json({ message: "Unauthorized" });
+  if (!req.isAuthenticated() || !user?.expires_at) {
+    return res.status(401).json({ 
+      message: "Unauthorized",
+      code: "AUTH_REQUIRED" 
+    });
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -150,19 +198,32 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
     return next();
   }
 
+  // Token expired, try to refresh
   const refreshToken = user.refresh_token;
   if (!refreshToken) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
+    return res.status(401).json({ 
+      message: "Session expired",
+      code: "TOKEN_EXPIRED" 
+    });
   }
 
   try {
     const config = await getOidcConfig();
     const tokenResponse = await client.refreshTokenGrant(config, refreshToken);
     updateUserSession(user, tokenResponse);
-    return next();
+    
+    // Regenerate session ID after token refresh for security
+    req.session.regenerate((err) => {
+      if (err) {
+        console.error('Error regenerating session:', err);
+      }
+      return next();
+    });
   } catch (error) {
-    res.status(401).json({ message: "Unauthorized" });
-    return;
+    console.error('Token refresh failed:', error);
+    return res.status(401).json({ 
+      message: "Authentication failed",
+      code: "REFRESH_FAILED" 
+    });
   }
 };

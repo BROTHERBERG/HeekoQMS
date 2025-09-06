@@ -8,8 +8,6 @@ import {
   generalRateLimit, 
   authRateLimit, 
   apiRateLimit, 
-  securityHeaders, 
-  securityLogger, 
   sanitizeInput,
   csrfProtection,
   limitRequestSize,
@@ -23,8 +21,31 @@ import {
   validateContentSecurityPolicy 
 } from "./validation";
 import { logger, requestLogger, errorLogger } from "./logger";
+// New security middleware
+import { requestIdMiddleware, performanceTimingMiddleware } from './middleware/requestId';
+import { corsMiddleware, corsSecurityHeaders, logCorsConfig } from './middleware/cors';
+import { 
+  nonceMiddleware, 
+  helmetMiddleware, 
+  additionalSecurityHeaders, 
+  securityAuditMiddleware, 
+  logSecurityConfig 
+} from './middleware/security';
+import { env } from './env';
+import compression from 'compression';
+import { 
+  sentryRequestHandler, 
+  sentryTracingHandler, 
+  sentryErrorHandler, 
+  sentryUserMiddleware 
+} from './sentry';
 import { z } from "zod";
 import "./types"; // Import type declarations
+
+// Helper function for conditional CSRF protection
+const conditionalCSRF = env.ENABLE_CSRF 
+  ? csrfProtection 
+  : (req: any, res: any, next: any) => next();
 
 // Helper function to check user roles
 function hasPermission(userRole: string, requiredRoles: string[]): boolean {
@@ -62,16 +83,55 @@ function requireRole(roles: string[]) {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Security middleware (applied to all routes)
-  app.use(securityHeaders);
+  // Log security configuration
+  logSecurityConfig();
+  logCorsConfig();
+  
+  // Sentry middleware (must be first)
+  if (env.SENTRY_DSN) {
+    app.use(sentryRequestHandler);
+    app.use(sentryTracingHandler);
+  }
+  
+  // Core middleware (order matters!)
+  app.use(requestIdMiddleware);
+  app.use(performanceTimingMiddleware);
+  
+  // Compression (before other middleware)
+  if (env.ENABLE_COMPRESSION) {
+    app.use(compression({
+      threshold: 1024, // Only compress responses > 1KB
+      level: 6, // Balanced compression level
+    }));
+  }
+  
+  // CORS configuration
+  app.use(corsSecurityHeaders);
+  app.use(corsMiddleware);
+  
+  // Security headers and CSP (with nonces)
+  app.use(nonceMiddleware);
+  app.use(helmetMiddleware);
+  app.use(additionalSecurityHeaders);
+  app.use(securityAuditMiddleware);
+  
+  // Request logging and parsing
   app.use(requestLogger);
-  app.use(securityLogger);
-  app.use(generalRateLimit);
   app.use(sanitizeInput);
   app.use(limitRequestSize(1024 * 1024)); // 1MB limit for most requests
   
+  // Rate limiting
+  if (env.ENABLE_RATE_LIMITING) {
+    app.use(generalRateLimit);
+  }
+  
   // Auth middleware
   await setupAuth(app);
+  
+  // Add user context to Sentry after authentication
+  if (env.SENTRY_DSN) {
+    app.use(sentryUserMiddleware);
+  }
   
   // Health check endpoint (no rate limiting)
   app.get('/health', (req, res) => {
@@ -154,7 +214,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/risks', apiRateLimit, csrfProtection, validateBody(enhancedRiskRegisterSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech', 'clinician']), async (req, res) => {
+  app.post('/api/risks', apiRateLimit, conditionalCSRF, validateBody(enhancedRiskRegisterSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech', 'clinician']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertRiskRegisterSchema.parse(req.body);
       const userId = req.user?.claims?.sub;
@@ -172,7 +232,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/risks/:id', apiRateLimit, csrfProtection, validateBody(enhancedRiskRegisterSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo', 'tech', 'clinician']), async (req, res) => {
+  app.put('/api/risks/:id', apiRateLimit, conditionalCSRF, validateBody(enhancedRiskRegisterSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo', 'tech', 'clinician']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertRiskRegisterSchema.partial().parse(req.body);
       const risk = await storage.updateRisk(req.params.id, validatedData);
@@ -186,7 +246,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/risks/:id', apiRateLimit, csrfProtection, isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.delete('/api/risks/:id', apiRateLimit, conditionalCSRF, isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       await storage.deleteRisk(req.params.id);
       res.status(204).send();
@@ -207,7 +267,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/disclaimers', apiRateLimit, csrfProtection, validateBody(insertDisclaimersIFUSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/disclaimers', apiRateLimit, conditionalCSRF, validateBody(insertDisclaimersIFUSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertDisclaimersIFUSchema.parse(req.body);
       const disclaimer = await storage.createDisclaimer(validatedData);
@@ -221,7 +281,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/disclaimers/:id', apiRateLimit, csrfProtection, validateBody(insertDisclaimersIFUSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.put('/api/disclaimers/:id', apiRateLimit, conditionalCSRF, validateBody(insertDisclaimersIFUSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertDisclaimersIFUSchema.partial().parse(req.body);
       const disclaimer = await storage.updateDisclaimer(req.params.id, validatedData);
@@ -246,7 +306,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/test-cases', apiRateLimit, csrfProtection, validateBody(insertTestCasesSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.post('/api/test-cases', apiRateLimit, conditionalCSRF, validateBody(insertTestCasesSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertTestCasesSchema.parse(req.body);
       const userId = req.user?.claims?.sub;
@@ -264,7 +324,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/test-cases/:id', apiRateLimit, csrfProtection, validateBody(insertTestCasesSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.put('/api/test-cases/:id', apiRateLimit, conditionalCSRF, validateBody(insertTestCasesSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertTestCasesSchema.partial().parse(req.body);
       const testCase = await storage.updateTestCase(req.params.id, validatedData);
@@ -289,7 +349,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/releases', apiRateLimit, csrfProtection, validateBody(insertReleasesSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.post('/api/releases', apiRateLimit, conditionalCSRF, validateBody(insertReleasesSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertReleasesSchema.parse(req.body);
       const release = await storage.createRelease(validatedData);
@@ -303,7 +363,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/releases/:id', apiRateLimit, csrfProtection, validateBody(insertReleasesSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.put('/api/releases/:id', apiRateLimit, conditionalCSRF, validateBody(insertReleasesSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertReleasesSchema.partial().parse(req.body);
       const release = await storage.updateRelease(req.params.id, validatedData);
@@ -328,7 +388,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/incidents', apiRateLimit, csrfProtection, validateBody(insertIncidentsCAPASchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.post('/api/incidents', apiRateLimit, conditionalCSRF, validateBody(insertIncidentsCAPASchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertIncidentsCAPASchema.parse(req.body);
       const userId = req.user?.claims?.sub;
@@ -346,7 +406,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/incidents/:id', apiRateLimit, csrfProtection, validateBody(insertIncidentsCAPASchema.partial()), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.put('/api/incidents/:id', apiRateLimit, conditionalCSRF, validateBody(insertIncidentsCAPASchema.partial()), isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertIncidentsCAPASchema.partial().parse(req.body);
       const incident = await storage.updateIncident(req.params.id, validatedData);
@@ -371,7 +431,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/pms-feedback', apiRateLimit, csrfProtection, validateBody(insertPMSFeedbackSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech', 'clinician']), async (req, res) => {
+  app.post('/api/pms-feedback', apiRateLimit, conditionalCSRF, validateBody(insertPMSFeedbackSchema), isAuthenticated, requireRole(['admin', 'cxo', 'tech', 'clinician']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertPMSFeedbackSchema.parse(req.body);
       const userId = req.user?.claims?.sub;
@@ -400,7 +460,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/gdpr-register', apiRateLimit, csrfProtection, validateBody(insertGDPRRegisterSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/gdpr-register', apiRateLimit, conditionalCSRF, validateBody(insertGDPRRegisterSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertGDPRRegisterSchema.parse(req.body);
       const gdpr = await storage.createGDPRRegister(validatedData);
@@ -425,7 +485,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/dpia', apiRateLimit, csrfProtection, validateBody(insertDPIASchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/dpia', apiRateLimit, conditionalCSRF, validateBody(insertDPIASchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertDPIASchema.parse(req.body);
       const dpia = await storage.createDPIA(validatedData);
@@ -450,7 +510,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/advisory-meetings', apiRateLimit, csrfProtection, validateBody(insertAdvisoryMeetingsSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/advisory-meetings', apiRateLimit, conditionalCSRF, validateBody(insertAdvisoryMeetingsSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertAdvisoryMeetingsSchema.parse(req.body);
       const meeting = await storage.createAdvisoryMeeting(validatedData);
@@ -475,7 +535,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/intended-use', apiRateLimit, csrfProtection, validateBody(insertIntendedUseSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/intended-use', apiRateLimit, conditionalCSRF, validateBody(insertIntendedUseSchema), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertIntendedUseSchema.parse(req.body);
       const intendedUse = await storage.createIntendedUse(validatedData);
@@ -489,7 +549,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/intended-use/:id', apiRateLimit, csrfProtection, validateBody(insertIntendedUseSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.put('/api/intended-use/:id', apiRateLimit, conditionalCSRF, validateBody(insertIntendedUseSchema.partial()), isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertIntendedUseSchema.partial().parse(req.body);
       const intendedUse = await storage.updateIntendedUse(req.params.id, validatedData);
@@ -514,7 +574,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/settings', apiRateLimit, csrfProtection, validateBody(insertSettingsSchema), isAuthenticated, requireRole(['admin']), async (req, res) => {
+  app.post('/api/settings', apiRateLimit, conditionalCSRF, validateBody(insertSettingsSchema), isAuthenticated, requireRole(['admin']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertSettingsSchema.parse(req.body);
       const settings = await storage.createSettings(validatedData);
@@ -528,7 +588,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/settings/:id', apiRateLimit, csrfProtection, validateBody(insertSettingsSchema.partial()), isAuthenticated, requireRole(['admin']), async (req, res) => {
+  app.put('/api/settings/:id', apiRateLimit, conditionalCSRF, validateBody(insertSettingsSchema.partial()), isAuthenticated, requireRole(['admin']), async (req, res) => {
     try {
       const validatedData = req.validatedData || insertSettingsSchema.partial().parse(req.body);
       const settings = await storage.updateSettings(req.params.id, validatedData);
@@ -648,7 +708,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Automation routes
-  app.post('/api/automations/critical-incident/:id', apiRateLimit, csrfProtection, isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
+  app.post('/api/automations/critical-incident/:id', apiRateLimit, conditionalCSRF, isAuthenticated, requireRole(['admin', 'cxo', 'tech']), async (req, res) => {
     try {
       await automationService.handleCriticalIncident(req.params.id);
       res.json({ message: "Critical incident automation completed" });
@@ -658,7 +718,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/automations/quality-gate/:id', apiRateLimit, csrfProtection, isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/automations/quality-gate/:id', apiRateLimit, conditionalCSRF, isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const result = await automationService.validateQualityGate(req.params.id);
       res.json(result);
@@ -684,7 +744,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/automations/gdpr-validate/:id', apiRateLimit, csrfProtection, isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
+  app.post('/api/automations/gdpr-validate/:id', apiRateLimit, conditionalCSRF, isAuthenticated, requireRole(['admin', 'cxo']), async (req, res) => {
     try {
       const result = await automationService.validateGDPRCompliance(req.params.id);
       res.json(result);
@@ -694,7 +754,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/automations/daily-run', apiRateLimit, csrfProtection, isAuthenticated, requireRole(['admin']), async (req, res) => {
+  app.post('/api/automations/daily-run', apiRateLimit, conditionalCSRF, isAuthenticated, requireRole(['admin']), async (req, res) => {
     try {
       const result = await automationService.runDailyAutomations();
       res.json(result);
@@ -704,6 +764,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Sentry error handler (before other error handlers)
+  if (env.SENTRY_DSN) {
+    app.use(sentryErrorHandler);
+  }
+  
   // Error handling middleware (should be last)
   app.use(errorLogger);
   
